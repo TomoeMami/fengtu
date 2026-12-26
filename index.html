@@ -320,6 +320,19 @@ img{max-width:100%}
 .seam-grip svg{width:14px;height:14px;flex:none}
 .seam-grip:hover{transform:translate(-50%,-50%) scale(1.05);box-shadow:0 11px 24px -8px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.55)}
 .seam.active .seam-grip{transform:translate(-50%,-50%) scale(1.08);background:linear-gradient(180deg,#ffe786,#ffca27);box-shadow:0 0 0 4px rgba(255,205,56,.2),0 12px 28px -8px rgba(0,0,0,.7)}
+.seam-reset{position:absolute;top:32px;width:28px;height:28px;transform:translateY(-50%);display:grid;place-items:center;
+  border-radius:50%;color:#fff;background:rgba(20,16,31,.82);border:1px solid rgba(255,255,255,.24);
+  box-shadow:0 6px 16px -6px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.16);
+  pointer-events:auto;cursor:pointer;touch-action:manipulation;
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  transition:transform .15s,background .15s,color .15s,border-color .15s;
+}
+.seam-reset.left{left:0}
+.seam-reset.right{right:0}
+.seam-reset svg{width:15px;height:15px;flex:none}
+.seam-reset:hover{transform:translateY(-50%) scale(1.08);background:linear-gradient(180deg,#ffdc62,#ffca27);color:#2a2104;border-color:rgba(95,70,0,.2)}
+.seam-reset:active{transform:translateY(-50%) scale(.95)}
+.seam-reset:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .seam.active .seam-line{border-top-color:#ffd63e}
 .seam.low .seam-line{border-top-color:#ff9c42}
 .seam.low .seam-grip{background:linear-gradient(180deg,#ffd49b,#ff9d3d);color:#3a1d00}
@@ -2255,6 +2268,7 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
     const stitch = state.stitch;
     if (!stitch || !stitch.seams.length) return;
     const upDownIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h8M8 16h8"/><path d="M12 4v5m0 6v5"/><path d="M9.5 6.5L12 4l2.5 2.5M9.5 17.5L12 20l2.5-2.5"/></svg>';
+    const resetIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
     stitch.seams.forEach((seam, index) => {
       const handle = document.createElement('div');
       handle.className = 'seam';
@@ -2265,6 +2279,8 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
         <button type="button" class="seam-grip" data-index="${index}">
           ${upDownIcon}<span>接缝 ${index + 1}</span>
         </button>
+        <button type="button" class="seam-reset left" data-index="${index}" aria-label="将接缝 ${index + 1} 重置为直拼，清除重叠与裁切（左侧）" title="重置为直拼（清除重叠与裁切）">${resetIcon}</button>
+        <button type="button" class="seam-reset right" data-index="${index}" aria-label="将接缝 ${index + 1} 重置为直拼，清除重叠与裁切（右侧）" title="重置为直拼（清除重叠与裁切）">${resetIcon}</button>
       `;
       els.seamLayer.appendChild(handle);
     });
@@ -2853,6 +2869,51 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
     showToast(`接缝 ${index + 1} 已恢复自动`, 'success');
   }
 
+  // 将单个接缝重置为直拼：重叠、接缝裁切和相邻固定栏裁切全部清零，
+  // 自动识别快照也同步清零，因此「恢复自动」不会再把这次接缝识别出重叠。
+  function resetSeamToDirect(index) {
+    const stitch = state.stitch;
+    if (!stitch || index < 0 || index >= stitch.seams.length) return;
+    const seam = stitch.seams[index];
+    const insets = stitch.insets || {};
+    const auto = stitch.autoInsets || insets;
+    let changed = false;
+    const zero = (target, key) => {
+      if (!target || target[key] === undefined || target[key] === null) return;
+      if (target[key] !== 0) {
+        target[key] = 0;
+        changed = true;
+      }
+    };
+    zero(seam, 'overlap');
+    zero(seam, 'cut');
+    zero(seam, 'autoOverlap');
+    zero(seam, 'autoCut');
+    zero(insets.bottom, index);
+    zero(insets.top, index + 1);
+    zero(auto.bottom, index);
+    zero(auto.top, index + 1);
+    if (seam.low) {
+      seam.low = false;
+      changed = true;
+    }
+    if (seam.confidence) {
+      seam.confidence = 0;
+      changed = true;
+    }
+    if (seam.detected) {
+      seam.detected = false;
+      changed = true;
+    }
+    if (!changed) {
+      showToast(`接缝 ${index + 1} 已是直拼状态`, 'info');
+      return;
+    }
+    scheduleSeamGeometry();
+    refreshSeamAdjustBar();
+    showToast(`接缝 ${index + 1} 已重置为直拼`, 'success');
+  }
+
   /* ==========================================================================
      Edge crop（首尾的顶部/底部 + 所有图片的左右）
      ========================================================================== */
@@ -3079,6 +3140,7 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
   function onPreviewSeamPointerDown(event) {
     const index = state.seamAdjustIndex;
     if (index == null) return;
+    if (event.target.closest('.seam-reset')) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const seamEl = event.target.closest('.seam');
     if (seamEl && Number(seamEl.dataset.index) !== index) return;
@@ -3145,6 +3207,12 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
   }
 
   function onSeamClick(event) {
+    const resetButton = event.target.closest('.seam-reset');
+    if (resetButton) {
+      const resetIndex = Number(resetButton.dataset.index);
+      if (Number.isInteger(resetIndex)) resetSeamToDirect(resetIndex);
+      return;
+    }
     const handle = event.target.closest('.seam');
     if (!handle) return;
     if (state.suppressSeamClick) {
