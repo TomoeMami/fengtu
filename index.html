@@ -329,6 +329,9 @@ img{max-width:100%}
 }
 .seam-reset.left{left:0}
 .seam-reset.right{right:0}
+.seam-reset.seam-auto{background:rgba(108,75,244,.88);border-color:rgba(255,255,255,.28)}
+.seam-reset.seam-auto:hover{background:linear-gradient(180deg,#a695ff,#6c4bf4);color:#fff;border-color:rgba(255,255,255,.36)}
+.seam-reset.is-empty{opacity:.42}
 .seam-reset svg{width:15px;height:15px;flex:none}
 .seam-reset:hover{transform:translateY(-50%) scale(1.08);background:linear-gradient(180deg,#ffdc62,#ffca27);color:#2a2104;border-color:rgba(95,70,0,.2)}
 .seam-reset:active{transform:translateY(-50%) scale(.95)}
@@ -2269,6 +2272,7 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
     if (!stitch || !stitch.seams.length) return;
     const upDownIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h8M8 16h8"/><path d="M12 4v5m0 6v5"/><path d="M9.5 6.5L12 4l2.5 2.5M9.5 17.5L12 20l2.5-2.5"/></svg>';
     const resetIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+    const autoIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3l1.9 4.5L17.5 9l-4.6 1.5L11 15l-1.9-4.5L4.5 9l4.6-1.5L11 3z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/></svg>';
     stitch.seams.forEach((seam, index) => {
       const handle = document.createElement('div');
       handle.className = 'seam';
@@ -2280,7 +2284,7 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
           ${upDownIcon}<span>接缝 ${index + 1}</span>
         </button>
         <button type="button" class="seam-reset left" data-index="${index}" aria-label="将接缝 ${index + 1} 重置为直拼，清除重叠与裁切（左侧）" title="重置为直拼（清除重叠与裁切）">${resetIcon}</button>
-        <button type="button" class="seam-reset right" data-index="${index}" aria-label="将接缝 ${index + 1} 重置为直拼，清除重叠与裁切（右侧）" title="重置为直拼（清除重叠与裁切）">${resetIcon}</button>
+        <button type="button" class="seam-reset right seam-auto" data-index="${index}" aria-label="恢复接缝 ${index + 1} 的自动识别结果（右侧）" title="恢复自动识别">${autoIcon}</button>
       `;
       els.seamLayer.appendChild(handle);
     });
@@ -2328,6 +2332,26 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
       handle.classList.toggle('adjusting', adjusting);
       handle.classList.toggle('low', Boolean(seam.low) && seamAuto);
       handle.classList.toggle('no-overlap', seam.overlap <= 0);
+      const directBtn = handle.querySelector('.seam-reset.left');
+      if (directBtn) {
+        const direct = isSeamDirect(i);
+        directBtn.classList.toggle('is-empty', direct);
+        directBtn.title = direct ? '接缝已是直拼状态' : '重置为直拼（清除重叠与裁切）';
+        directBtn.setAttribute('aria-label', direct
+          ? `接缝 ${i + 1} 已是直拼状态`
+          : `将接缝 ${i + 1} 重置为直拼，清除重叠与裁切`);
+      }
+      const autoBtn = handle.querySelector('.seam-reset.right');
+      if (autoBtn) {
+        const autoAvailable = hasSeamAuto(i);
+        autoBtn.classList.toggle('is-empty', !autoAvailable);
+        autoBtn.title = !autoAvailable
+          ? '未识别到可恢复的自动结果'
+          : (seamAuto ? '接缝已是自动状态' : '恢复自动识别');
+        autoBtn.setAttribute('aria-label', !autoAvailable
+          ? `接缝 ${i + 1} 没有可恢复的自动识别结果`
+          : (seamAuto ? `接缝 ${i + 1} 已是自动状态` : `恢复接缝 ${i + 1} 的自动识别结果`));
+      }
     }
   }
 
@@ -2869,49 +2893,78 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
     showToast(`接缝 ${index + 1} 已恢复自动`, 'success');
   }
 
-  // 将单个接缝重置为直拼：重叠、接缝裁切和相邻固定栏裁切全部清零，
-  // 自动识别快照也同步清零，因此「恢复自动」不会再把这次接缝识别出重叠。
+  // 当前接缝是否处于直拼状态：没有重叠、接缝裁切和相邻固定栏裁切。
+  function isSeamDirect(index) {
+    const stitch = state.stitch;
+    if (!stitch || !stitch.seams[index]) return true;
+    const seam = stitch.seams[index];
+    const insets = stitch.insets || {};
+    return (seam.overlap || 0) === 0
+      && (seam.cut || 0) === 0
+      && ((insets.bottom && insets.bottom[index]) || 0) === 0
+      && ((insets.top && insets.top[index + 1]) || 0) === 0;
+  }
+
+  // 自动识别是否为这处接缝留下了可恢复的结果。自动重叠、自动裁切或
+  // 相邻图片的固定栏裁切任一非零，都说明有自动结果可恢复。
+  function hasSeamAuto(index) {
+    const stitch = state.stitch;
+    if (!stitch || !stitch.seams[index]) return false;
+    const seam = stitch.seams[index];
+    const auto = stitch.autoInsets || {};
+    return (seam.autoOverlap || 0) > 0
+      || (seam.autoCut || 0) > 0
+      || ((auto.bottom && auto.bottom[index]) || 0) > 0
+      || ((auto.top && auto.top[index + 1]) || 0) > 0;
+  }
+
+  // 将单个接缝重置为直拼：只清零当前生效的重叠、接缝裁切和相邻固定栏裁切，
+  // 保留自动识别快照，方便之后用右侧图标恢复自动。
   function resetSeamToDirect(index) {
     const stitch = state.stitch;
     if (!stitch || index < 0 || index >= stitch.seams.length) return;
-    const seam = stitch.seams[index];
-    const insets = stitch.insets || {};
-    const auto = stitch.autoInsets || insets;
-    let changed = false;
-    const zero = (target, key) => {
-      if (!target || target[key] === undefined || target[key] === null) return;
-      if (target[key] !== 0) {
-        target[key] = 0;
-        changed = true;
-      }
-    };
-    zero(seam, 'overlap');
-    zero(seam, 'cut');
-    zero(seam, 'autoOverlap');
-    zero(seam, 'autoCut');
-    zero(insets.bottom, index);
-    zero(insets.top, index + 1);
-    zero(auto.bottom, index);
-    zero(auto.top, index + 1);
-    if (seam.low) {
-      seam.low = false;
-      changed = true;
-    }
-    if (seam.confidence) {
-      seam.confidence = 0;
-      changed = true;
-    }
-    if (seam.detected) {
-      seam.detected = false;
-      changed = true;
-    }
-    if (!changed) {
+    if (isSeamDirect(index)) {
       showToast(`接缝 ${index + 1} 已是直拼状态`, 'info');
       return;
     }
+    const seam = stitch.seams[index];
+    const insets = stitch.insets || {};
+    seam.overlap = 0;
+    seam.cut = 0;
+    if (insets.bottom) insets.bottom[index] = 0;
+    if (insets.top) insets.top[index + 1] = 0;
     scheduleSeamGeometry();
     refreshSeamAdjustBar();
     showToast(`接缝 ${index + 1} 已重置为直拼`, 'success');
+  }
+
+  // 恢复单个接缝的自动识别结果；没有自动结果或已经处于自动状态时给出提示。
+  function restoreSeamAuto(index) {
+    const stitch = state.stitch;
+    if (!stitch || index < 0 || index >= stitch.seams.length) return;
+    if (!hasSeamAuto(index)) {
+      showToast(`接缝 ${index + 1} 没有可恢复的自动识别结果`, 'info');
+      return;
+    }
+    if (isSeamAuto(index)) {
+      showToast(`接缝 ${index + 1} 已是自动状态`, 'info');
+      return;
+    }
+    const seam = stitch.seams[index];
+    const auto = stitch.autoInsets || {};
+    seam.overlap = seam.autoOverlap;
+    seam.cut = seam.autoCut;
+    if (stitch.insets) {
+      if (stitch.insets.bottom) {
+        stitch.insets.bottom[index] = (auto.bottom && auto.bottom[index]) || 0;
+      }
+      if (stitch.insets.top) {
+        stitch.insets.top[index + 1] = (auto.top && auto.top[index + 1]) || 0;
+      }
+    }
+    scheduleSeamGeometry();
+    refreshSeamAdjustBar();
+    showToast(`接缝 ${index + 1} 已恢复自动`, 'success');
   }
 
   /* ==========================================================================
@@ -3210,7 +3263,10 @@ input[type="range"]{width:100%;accent-color:var(--brand);height:24px;cursor:poin
     const resetButton = event.target.closest('.seam-reset');
     if (resetButton) {
       const resetIndex = Number(resetButton.dataset.index);
-      if (Number.isInteger(resetIndex)) resetSeamToDirect(resetIndex);
+      if (Number.isInteger(resetIndex)) {
+        if (resetButton.classList.contains('seam-auto')) restoreSeamAuto(resetIndex);
+        else resetSeamToDirect(resetIndex);
+      }
       return;
     }
     const handle = event.target.closest('.seam');
